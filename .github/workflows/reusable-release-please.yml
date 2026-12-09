@@ -3,6 +3,10 @@ name: Reusable release-please
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "Runner label: blacksmith-{2,4,8,16,32}vcpu-ubuntu-2604, ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest, macos-26, macos-15, or xcode-27."
+        type: string
+        default: blacksmith-2vcpu-ubuntu-2604
       config-file:
         description: Release-please manifest-mode config path.
         type: string
@@ -26,9 +30,17 @@ jobs:
       contents: write # pushes the release commit and tag
       pull-requests: write # opens and updates the release PR
       issues: write # comments release links on issues the release closes
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     steps:
+      - name: reject unsupported runner
+        env:
+          RUNNER: ${{ inputs.runner }}
+        run: |
+          case "$RUNNER" in
+            blacksmith-2vcpu-ubuntu-2604 | blacksmith-4vcpu-ubuntu-2604 | blacksmith-8vcpu-ubuntu-2604 | blacksmith-16vcpu-ubuntu-2604 | blacksmith-32vcpu-ubuntu-2604 | ubuntu-latest | ubuntu-24.04 | ubuntu-22.04 | macos-latest | macos-26 | macos-15 | xcode-27) ;;
+            *) echo "runner must be one of blacksmith-{2,4,8,16,32}vcpu-ubuntu-2604, ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest, macos-26, macos-15, xcode-27, got: $RUNNER" >&2; exit 1 ;;
+          esac
       # Manifest mode: the config file and the manifest carry release-as,
       # bump-minor-pre-major, draft and the changelog path. Passing
       # release-type here instead would switch to simple mode and ignore

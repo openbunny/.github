@@ -4,9 +4,9 @@ on:
   workflow_call:
     inputs:
       runner:
-        description: "Runner label: ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest, macos-26, macos-15, or xcode-27."
+        description: "Runner label: blacksmith-{2,4,8,16,32}vcpu-ubuntu-2604, ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest, macos-26, macos-15, or xcode-27."
         type: string
-        default: ubuntu-latest
+        default: blacksmith-2vcpu-ubuntu-2604
       tools:
         description: Space-separated mise tools to install; empty installs every tool in the caller's mise.toml.
         type: string
@@ -44,8 +44,8 @@ jobs:
           RUNNER: ${{ inputs.runner }}
         run: |
           case "$RUNNER" in
-            ubuntu-latest | ubuntu-24.04 | ubuntu-22.04 | macos-latest | macos-26 | macos-15 | xcode-27) ;;
-            *) echo "runner must be one of ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest, macos-15, macos-26, xcode-27, got: $RUNNER" >&2; exit 1 ;;
+            blacksmith-2vcpu-ubuntu-2604 | blacksmith-4vcpu-ubuntu-2604 | blacksmith-8vcpu-ubuntu-2604 | blacksmith-16vcpu-ubuntu-2604 | blacksmith-32vcpu-ubuntu-2604 | ubuntu-latest | ubuntu-24.04 | ubuntu-22.04 | macos-latest | macos-26 | macos-15 | xcode-27) ;;
+            *) echo "runner must be one of blacksmith-{2,4,8,16,32}vcpu-ubuntu-2604, ubuntu-latest, ubuntu-24.04, ubuntu-22.04, macos-latest, macos-26, macos-15, xcode-27, got: $RUNNER" >&2; exit 1 ;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

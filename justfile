@@ -8,7 +8,7 @@ check:
     #!/usr/bin/env bash
     set -uo pipefail
     failed=0
-    for gate in self-test actions-lint actions-audit tool-pins renovate-regex format reuse; do
+    for gate in self-test actions-lint actions-audit runner-allowlist tool-pins renovate-regex format reuse; do
         printf '\njust %s\n' "$gate"
         just "$gate" || failed=1
     done
@@ -46,6 +46,33 @@ actions-audit:
     files=("$dir"/*.yml "$dir"/*.yaml)
     ((${#files[@]})) || { echo "zizmor: no workflow files in $dir" >&2; exit 1; }
     zizmor --persona=pedantic "${files[@]}"
+
+runner-allowlist:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export DIR="${CHECK_WORKFLOWS_DIR:-.github/workflows}"
+    node - <<'JS'
+    const fs = require("node:fs"), path = require("node:path");
+    const dir = process.env.DIR, ref = "reusable-check.yml", linuxOnly = "reusable-reuse.yml";
+    const fail = (msg) => { console.error(`runner-allowlist: ${msg}`); process.exit(1); };
+    const files = fs.readdirSync(dir).filter((f) => /^reusable-.+\.ya?ml$/.test(f) && f !== "reusable-scorecard.yml");
+    if (!files.includes(ref)) fail(`no ${ref} in ${dir}`);
+    const parse = (f) => {
+      const text = fs.readFileSync(path.join(dir, f), "utf8");
+      const input = text.match(/^ {6}runner:\n(?: {8}.*\n)+/m)?.[0];
+      const step = text.match(/^ {6}- name: reject unsupported runner\n[\s\S]*?^ {10}esac\n/m)?.[0];
+      const labels = step?.match(/case "\$RUNNER" in\n\s*(.+)\) ;;\n/)?.[1].split(" | ");
+      if (!input || !labels || !text.includes("runs-on: ${{{{ inputs.runner }}")) fail(`${f} lacks the runner input, the reject unsupported runner step or a runs-on that reads inputs.runner`);
+      return { input, step, labels };
+    };
+    const want = parse(ref), linux = want.labels.filter((l) => l.includes("ubuntu"));
+    for (const f of files) {
+      const got = parse(f);
+      if (f === linuxOnly) {
+        if (got.labels.join(" ") !== linux.join(" ")) fail(`${f} must allow exactly the Linux labels of ${ref}: ${linux.join(", ")}`);
+      } else if (got.input !== want.input || got.step !== want.step) fail(`${f}: runner input or reject unsupported runner step differs from ${ref}`);
+    }
+    JS
 
 tool-pins:
     #!/usr/bin/env bash
@@ -106,7 +133,7 @@ self-test:
     done
     fixture=$(mktemp -d "${TMPDIR:-/tmp}/gate-fixtures.XXXXXX")
     trap 'rm -rf "$fixture"' EXIT
-    mkdir "$fixture/workflows" "$fixture/format" "$fixture/reuse" "$fixture/empty"
+    mkdir "$fixture/workflows" "$fixture/runners" "$fixture/format" "$fixture/reuse" "$fixture/empty"
     cat > "$fixture/workflows/bad.yml" <<'YAML'
     name: bad
     on: [push
@@ -123,6 +150,13 @@ self-test:
           - run: echo bad
     YAML
     if CHECK_WORKFLOWS_DIR="$fixture/workflows" just actions-audit >/dev/null 2>&1; then echo 'zizmor accepted write-all permissions' >&2; exit 1; fi
+    cp .github/workflows/reusable-*.yml "$fixture/runners/"
+    CHECK_WORKFLOWS_DIR="$fixture/runners" just runner-allowlist >/dev/null 2>&1 || { echo 'runner-allowlist rejected the repository workflows' >&2; exit 1; }
+    sed 's/ | xcode-27) ;;/) ;;/' .github/workflows/reusable-dco.yml > "$fixture/runners/reusable-dco.yml"
+    if CHECK_WORKFLOWS_DIR="$fixture/runners" just runner-allowlist >/dev/null 2>&1; then echo 'runner-allowlist accepted a diverging allowlist' >&2; exit 1; fi
+    cp .github/workflows/reusable-dco.yml "$fixture/runners/"
+    sed 's/ | ubuntu-22.04) ;;/ | ubuntu-22.04 | macos-26) ;;/' .github/workflows/reusable-reuse.yml > "$fixture/runners/reusable-reuse.yml"
+    if CHECK_WORKFLOWS_DIR="$fixture/runners" just runner-allowlist >/dev/null 2>&1; then echo 'runner-allowlist accepted a non-Linux label in reusable-reuse.yml' >&2; exit 1; fi
     printf '[tools]\njust = "latest"\n' > "$fixture/unpinned.toml"
     if CHECK_MISE_FILE="$fixture/unpinned.toml" just tool-pins >/dev/null 2>&1; then echo 'tool-pins accepted an unpinned tool' >&2; exit 1; fi
     printf '[settings]\n' > "$fixture/notools.toml"
@@ -141,9 +175,9 @@ self-test:
     if CHECK_FORMAT_ROOT="$fixture/format" just format >/dev/null 2>&1; then echo 'prettier accepted invalid formatting' >&2; exit 1; fi
     printf 'no license metadata\n' > "$fixture/reuse/bad.txt"
     if CHECK_REUSE_ROOT="$fixture/reuse" just reuse >/dev/null 2>&1; then echo 'reuse accepted missing license metadata' >&2; exit 1; fi
-    for gate in actions-lint actions-audit format reuse; do
+    for gate in actions-lint actions-audit runner-allowlist format reuse; do
         case "$gate" in
-            actions-*) if CHECK_WORKFLOWS_DIR="$fixture/empty" just "$gate" >/dev/null 2>&1; then echo "$gate accepted an empty target set" >&2; exit 1; fi ;;
+            actions-* | runner-allowlist) if CHECK_WORKFLOWS_DIR="$fixture/empty" just "$gate" >/dev/null 2>&1; then echo "$gate accepted an empty target set" >&2; exit 1; fi ;;
             format) if CHECK_FORMAT_ROOT="$fixture/empty" just "$gate" >/dev/null 2>&1; then echo "$gate accepted an empty target set" >&2; exit 1; fi ;;
             reuse) if CHECK_REUSE_ROOT="$fixture/empty" just "$gate" >/dev/null 2>&1; then echo "$gate accepted an empty target set" >&2; exit 1; fi ;;
         esac
